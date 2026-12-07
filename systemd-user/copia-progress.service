@@ -1,0 +1,11 @@
+[Unit]
+Description=Finestrina percentuale copia giochi
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /var/home/riccardo/.config/game-copy/copia-progress.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

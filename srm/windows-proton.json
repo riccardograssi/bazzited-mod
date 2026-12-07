@@ -1,0 +1,117 @@
+[
+  {
+    "parserType": "Glob",
+    "configTitle": "Windows - Proton",
+    "executableModifier": "\"${exePath}\"",
+    "romDirectory": "${romsdirglobal}/windows",
+    "steamDirectory": "${steamdirglobal}",
+    "startInDirectory": "",
+    "titleModifier": "${fuzzyTitle}",
+    "executableArgs": "\"${filePath}\"",
+    "imagePool": "${fuzzyTitle}",
+    "imageProviders": [
+      "sgdb",
+      "steamCDN"
+    ],
+    "disabled": false,
+    "userAccounts": {
+      "specifiedAccounts": [
+        "Global"
+      ]
+    },
+    "parserInputs": {
+      "glob": "**/${title}.sh"
+    },
+    "titleFromVariable": {
+      "caseInsensitiveVariables": false,
+      "skipFileIfVariableWasNotFound": false,
+      "limitToGroups": []
+    },
+    "fuzzyMatch": {
+      "replaceDiacritics": true,
+      "removeCharacters": true,
+      "removeBrackets": true
+    },
+    "executable": {
+      "path": "/bin/bash",
+      "shortcutPassthrough": false,
+      "appendArgsToExecutable": false
+    },
+    "parserId": "1765050000001",
+    "version": 31,
+    "imageProviderAPIs": {
+      "sgdb": {
+        "nsfw": false,
+        "humor": false,
+        "imageMotionTypes": [
+          "static"
+        ],
+        "styles": [],
+        "stylesHero": [],
+        "stylesLogo": [],
+        "stylesIcon": []
+      }
+    },
+    "controllers": {
+      "ps4": null,
+      "ps5": null,
+      "ps5_edge": null,
+      "xbox360": null,
+      "xboxone": null,
+      "xboxelite": null,
+      "switch_joycon_left": null,
+      "switch_joycon_right": null,
+      "switch_pro": null,
+      "neptune": null,
+      "steamcontroller_gordon": null
+    },
+    "defaultImage": {
+      "long": "",
+      "tall": "",
+      "hero": "",
+      "logo": "",
+      "icon": "/home/riccardo/.config/EmuDeck/backend/configs/steam-rom-manager/userData/img/default/icon.png"
+    },
+    "localImages": {
+      "long": "",
+      "tall": "",
+      "hero": "",
+      "logo": "",
+      "icon": ""
+    },
+    "steamInputEnabled": "1",
+    "drmProtect": false,
+    "steamCategories": [
+      "Windows"
+    ],
+    "onlineImageQueries": [
+      "${fuzzyTitle}"
+    ],
+    "group": "",
+    "sortAsFromVariable": {},
+    "overlayImages": {
+      "tall": null,
+      "long": null,
+      "hero": null,
+      "logo": null,
+      "icon": null
+    },
+    "compatToolName": "",
+    "compatToolNameCustom": "",
+    "scriptWrapper": {
+      "enabled": false,
+      "preLaunch": {
+        "script": "",
+        "delay": 0
+      },
+      "postLaunch": {
+        "script": "",
+        "delay": 0
+      },
+      "postExit": {
+        "script": "",
+        "delay": 0
+      }
+    }
+  }
+]

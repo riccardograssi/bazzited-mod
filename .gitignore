@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.tik
+map.json
+scan.log
+.DS_Store
+Thumbs.db
+.env
+*.tgz

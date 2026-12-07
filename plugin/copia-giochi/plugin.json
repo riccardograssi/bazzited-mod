@@ -1,0 +1,11 @@
+{
+  "name": "Copia Giochi",
+  "author": "riccardo",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["utility"],
+    "description": "Copia un gioco dal disco del Pi al disco locale e viceversa.",
+    "image": ""
+  }
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Voce Copia su SSD nel menu Gestisci
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /var/home/riccardo/.config/game-copy/menu-bridge.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

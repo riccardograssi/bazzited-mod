@@ -1,0 +1,9 @@
+[Unit]
+Description=Voce Aggiorna libreria nel menu di Steam
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /var/home/riccardo/.local/bin/copia-menu-hook.sh
+
+[Install]
+WantedBy=default.target
