@@ -458,17 +458,37 @@ def main_once():
         if value == "hooked":
             break
     last = time.time()
+    last_inject = time.time()
     while True:
         sock.settimeout(2.0)
         try:
             opcode, data = recv_frame(sock)
         except socket.timeout:
-            if time.time() - last > 10:
+            now = time.time()
+            if now - last > 10:
                 table = label_table()
                 expr = "window.__copiaById = " + json.dumps(table) + ";"
                 seq["n"] += 1
                 send_frame(sock, json.dumps({"id": seq["n"], "method": "Runtime.evaluate", "params": {"expression": expr, "returnByValue": True}}).encode())
-                last = time.time()
+                last = now
+            # Dopo il boot Big Picture non ha ancora BuildManageSubmenu:
+            # ritenta l'hook ogni 15s finché non è hooked.
+            if now - last_inject > 15:
+                table = label_table()
+                expression = PATCH.replace("__LABELS__", json.dumps(table))
+                try:
+                    result = call(sock, "Runtime.evaluate", {"expression": expression, "returnByValue": True})
+                    value = ((result.get("result") or {}).get("result") or {}).get("value")
+                    if value in ("hooked", "already"):
+                        log("late inject " + str(value))
+                    elif value == "noproto":
+                        log("late noproto")
+                    else:
+                        log("late inject " + str(value))
+                except Exception:
+                    log(traceback.format_exc())
+                    break
+                last_inject = now
             continue
         sock.settimeout(None)
         if opcode == 1:
