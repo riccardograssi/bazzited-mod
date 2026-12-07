@@ -14,6 +14,8 @@ Repo: plugin Decky, voci menu Steam, copia giochi Pi ↔ SSD, progresso copia, p
 | **Finestrina %** | Overlay con percentuale; blocca Avvia finché la copia non finisce |
 | **Windows - Proton** (SRM) | Parser per shortcut `.sh` in `Emulation/roms/windows` |
 | **Spiritfarer helpers** | Script di copia/pack texture (uso manuale) |
+| **Fallback HDD locale** | Copia: prima share di rete, se manca cerca lo stesso albero su un disco montato in `/run/media` |
+| **remount-pi-lan.sh** | Remonta Samba sull’IP LAN (senza Tailscale) e fa uno speed test |
 
 ## Requisiti
 
@@ -46,7 +48,18 @@ game-copy/               # bridge Gestisci, worker, progress, spiritfarer
 local-bin/               # hook "Aggiorna libreria" + reload-menu
 systemd-user/            # unità utente
 srm/windows-proton.json  # parser SRM Windows
+scripts/remount-pi-lan.sh
 install.sh
+```
+
+## Remount LAN (senza Tailscale)
+
+Con Pi e Bazzite sulla stessa Wi‑Fi (`192.168.0.x`):
+
+```bash
+sudo bash scripts/remount-pi-lan.sh          # scansione
+# oppure
+sudo bash scripts/remount-pi-lan.sh 192.168.0.XX
 ```
 
 ## Note
@@ -54,3 +67,4 @@ install.sh
 - Non sostituisce Bazzite: si installa sopra.
 - `gamemode-news-hook` di sistema non è in questa repo (binario `/usr/bin/gamemode-news-hook`).
 - I path utente vengono riscritti da `install.sh` in base a `$HOME`.
+- Per copiare da HDD attaccato al PC: montalo (appare in `/run/media/...`) con cartella `Download/Games` come sulla share; **Copia su SSD** usa la rete se c’è, altrimenti quel disco.

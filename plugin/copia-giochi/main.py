@@ -9,6 +9,8 @@ from pathlib import Path
 
 PI_ROOT = "/var/mnt/pi-streaming"
 SKIP_SUFFIX = {".txt", ".json", ".xml", ".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".log"}
+# Mount di sistema da non trattare come HDD giochi collegato al PC
+_SKIP_MEDIA = {"pi-streaming", "win", "boot", "efi", "root", "home"}
 
 
 def _user_home():
@@ -31,6 +33,133 @@ def _user_home():
 
 def _rom_root():
     return _user_home() / "Emulation" / "roms"
+
+
+def _media_user_dirs():
+    names = set()
+    for key in ("USER", "DECKY_USER"):
+        value = os.environ.get(key)
+        if value:
+            names.add(value)
+    names.add(_user_home().name)
+    names.add("riccardo")
+    return names
+
+
+def _looks_like_games_root(root):
+    root = Path(root)
+    return (root / "Download" / "Games").is_dir()
+
+
+def _local_disk_roots():
+    """HDD/SSD collegati al PC (udisks /run/media/...), non la share di rete."""
+    found = []
+    seen = set()
+    bases = [Path("/run/media"), Path("/media")]
+    for base in bases:
+        if not base.is_dir():
+            continue
+        try:
+            top = list(base.iterdir())
+        except OSError:
+            continue
+        for entry in top:
+            candidates = []
+            if entry.name in _media_user_dirs() and entry.is_dir():
+                try:
+                    candidates.extend(Path(p.path) for p in os.scandir(entry))
+                except OSError:
+                    pass
+            else:
+                candidates.append(entry)
+            for volume in candidates:
+                if volume.name.lower() in _SKIP_MEDIA:
+                    continue
+                for root in (volume, volume / "Streaming", volume / "pi-streaming"):
+                    try:
+                        if not _looks_like_games_root(root):
+                            continue
+                    except OSError:
+                        continue
+                    key = str(root.resolve()) if root.exists() else str(root)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    found.append(Path(root))
+                    break
+    return found
+
+
+def _network_root_ok():
+    try:
+        return _looks_like_games_root(PI_ROOT)
+    except OSError:
+        return False
+
+
+def _source_roots():
+    """Prima la share di rete, poi eventuali dischi USB/SATA montati in locale."""
+    roots = []
+    if _network_root_ok():
+        roots.append(Path(PI_ROOT))
+    for root in _local_disk_roots():
+        if root not in roots:
+            roots.append(root)
+    return roots
+
+
+def _games_root():
+    for root in _source_roots():
+        games = root / "Download" / "Games"
+        if games.is_dir():
+            return games
+    return Path(PI_ROOT) / "Download" / "Games"
+
+
+def _resolve_under_games(relative):
+    relative = str(relative or "").lstrip("/").replace("\\", "/")
+    if not relative:
+        return None
+    for root in _source_roots():
+        path = root / "Download" / "Games" / relative
+        try:
+            if path.exists():
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def _resolve_source_file(preferred):
+    """Risolve un file: path rete preferito, altrimenti stesso percorso relativo su HDD locale."""
+    preferred = Path(preferred)
+    try:
+        if preferred.is_file():
+            return preferred
+    except OSError:
+        pass
+    text = str(preferred).replace("\\", "/")
+    marker = "/Download/Games/"
+    idx = text.find(marker)
+    if idx >= 0:
+        found = _resolve_under_games(text[idx + len(marker):])
+        if found and found.is_file():
+            return found
+    return preferred
+
+
+def _resolve_pc_folder(folder_name, preferred=None):
+    if preferred:
+        preferred = Path(preferred)
+        try:
+            if preferred.is_dir():
+                return preferred
+        except OSError:
+            pass
+    found = _resolve_under_games(f"pc/{folder_name}")
+    if found and found.is_dir():
+        return found
+    return preferred or (_pi_pc() / folder_name)
 
 
 def _map_path():
@@ -136,16 +265,22 @@ def _describe(entry, running, copies, mapped):
     key = str(entry)
     if entry.is_symlink():
         source = os.path.realpath(entry)
-        if not source.startswith(PI_ROOT):
+        resolved = _resolve_source_file(source)
+        # Accetta share di rete o stessa struttura su HDD collegato al PC
+        ok = str(source).startswith(PI_ROOT) or any(
+            _inside(resolved, root / "Download" / "Games") for root in _source_roots()
+        )
+        if not ok and not str(source).startswith(PI_ROOT):
             return None
+        size_path = resolved if resolved.is_file() else source
         return {
             "path": key,
             "name": entry.name,
             "system": entry.parent.name,
             "where": "pi",
             "running": key in running,
-            "size": _source_size(source),
-            "total": _source_size(source),
+            "size": _source_size(str(size_path)),
+            "total": _source_size(str(size_path)),
         }
     if not entry.is_file():
         return None
@@ -213,7 +348,7 @@ def _iter_game_files(root, extensions, depth):
 
 def _link_new_roms():
     home = _user_home()
-    pi_games = Path("/var/mnt/pi-streaming/Download/Games")
+    pi_games = _games_root()
     roms = home / "Emulation" / "roms"
     sources = [
         (pi_games / "Ps2" / "Iso", roms / "ps2", {".iso", ".chd", ".cue", ".cso"}, 1, _skip_ps2),
@@ -452,7 +587,7 @@ def _write_windows_script(dest, launcher, exe, title):
 
 def _prepare_windows_games():
     home = _user_home()
-    source = Path("/var/mnt/pi-streaming/Download/Games/pc")
+    source = _games_root() / "pc"
     dest = home / "Emulation" / "roms" / "windows"
     launcher = home / "Emulation" / "tools" / "proton-launch.sh"
     dest.mkdir(parents=True, exist_ok=True)
@@ -624,11 +759,19 @@ def _windows_info(script, running, copies):
         return None
     if not folder:
         folder = script.stem
-    pi_dir = _pi_pc() / folder
+    preferred_pi = _pi_pc() / folder
+    pi_dir = _resolve_pc_folder(folder, preferred_pi)
     local_dir = _local_pc() / folder
     key = str(script)
     if any(str(local_dir) in " ".join(parts) and Path(parts[0]).name == "rsync" for parts in _proc_cmds()):
         where = "copying"
+    # Se lo script punta alla rete ma il gioco c'è solo sull'HDD locale, resta "pi" (da copiare)
+    if where == "pi":
+        try:
+            if not preferred_pi.is_dir() and pi_dir.is_dir():
+                where = "pi"
+        except OSError:
+            pass
     exe = ""
     for raw in text.replace("'", " ").replace('"', " ").split():
         if raw.lower().endswith(".exe"):
@@ -756,47 +899,77 @@ class Plugin:
                 return {"ok": False, "error": "Chiudi il gioco prima di copiarlo"}
             if info["where"] == "local":
                 return {"ok": True, "message": "È già sul disco locale"}
-            pi_dir = Path(info["pi_dir"])
+            pi_dir = _resolve_pc_folder(info["name"], info.get("pi_dir"))
             local_dir = Path(info["local_dir"])
-            if not pi_dir.is_dir():
-                return {"ok": False, "error": "La cartella sul Pi non si trova"}
+            if not pi_dir or not Path(pi_dir).is_dir():
+                return {
+                    "ok": False,
+                    "error": "Gioco non trovato in rete né su un HDD collegato al PC",
+                }
+            source_kind = "rete" if _inside(pi_dir, PI_ROOT) else "disco collegato"
             _job.update(
                 busy=True,
                 path=str(dest),
                 name=info["name"],
                 done=0,
                 total=0,
-                message="Copia sul disco locale",
+                message=f"Copia dal {source_kind}",
                 error="",
             )
-            asyncio.get_running_loop().create_task(self._copy_windows(dest, pi_dir, local_dir, info["name"]))
+            asyncio.get_running_loop().create_task(self._copy_windows(dest, Path(pi_dir), local_dir, info["name"]))
             return {"ok": True}
         if not _inside(dest, _rom_root()) or not dest.is_symlink():
             return {"ok": False, "error": "Questo gioco non è collegato al disco del Pi"}
-        source = Path(os.path.realpath(dest))
-        if not str(source).startswith(PI_ROOT) or not source.is_file():
-            return {"ok": False, "error": "Il file sul disco del Pi non si trova"}
+        preferred = Path(os.path.realpath(dest))
+        source = _resolve_source_file(preferred)
+        if not source.is_file():
+            return {
+                "ok": False,
+                "error": "File non trovato in rete né su un HDD collegato al PC",
+            }
         if str(dest) in _external_copies():
             return {"ok": False, "error": "La copia è già in corso"}
         total = source.stat().st_size
+        source_kind = "rete" if _inside(source, PI_ROOT) else "disco collegato"
         _job.update(
             busy=True,
             path=str(dest),
             name=dest.name,
             done=0,
             total=total,
-            message="Copia sul disco locale",
+            message=f"Copia dal {source_kind}",
             error="",
         )
-        asyncio.get_running_loop().create_task(self._copy(dest, source, total))
+        # In mappa teniamo il path rete (per restore), anche se abbiamo letto dall'HDD
+        map_source = preferred if str(preferred).startswith(PI_ROOT) else source
+        asyncio.get_running_loop().create_task(self._copy(dest, source, total, map_source))
         return {"ok": True}
 
     async def _copy_windows(self, script: Path, pi_dir: Path, local_dir: Path, name: str):
         try:
             await asyncio.to_thread(_rsync_progress, pi_dir, local_dir)
-            await asyncio.to_thread(_rewrite_windows_script, script, str(pi_dir), str(local_dir))
+            # Nello script resta il path originale (rete); se abbiamo copiato da HDD locale
+            # sostituiamo comunque il percorso cartella presente nel file.
+            text = script.read_text(encoding="utf-8")
+            script_root = str(_pi_pc() / name)
+            if script_root not in text:
+                script_root = str(pi_dir) if str(pi_dir) in text else ""
+                if not script_root:
+                    for root in _source_roots():
+                        candidate = str(root / "Download" / "Games" / "pc" / name)
+                        if candidate in text:
+                            script_root = candidate
+                            break
+            if not script_root:
+                raise RuntimeError("percorso del gioco non trovato nello script")
+            await asyncio.to_thread(_rewrite_windows_script, script, script_root, str(local_dir))
             data = _load_map()
-            data[str(script)] = {"kind": "windows", "pi": str(pi_dir), "local": str(local_dir)}
+            data[str(script)] = {
+                "kind": "windows",
+                "pi": str(_pi_pc() / name),
+                "source": str(pi_dir),
+                "local": str(local_dir),
+            }
             _save_map(data)
             _job["message"] = "Copiato sul disco locale"
             _job["error"] = ""
@@ -808,10 +981,10 @@ class Plugin:
         finally:
             _job["busy"] = False
 
-    async def _copy(self, dest: Path, source: Path, total: int):
+    async def _copy(self, dest: Path, source: Path, total: int, map_source: Path = None):
         tmp = dest.with_name(dest.name + ".copying")
         try:
-            await asyncio.to_thread(self._copy_file, dest, source, tmp, total)
+            await asyncio.to_thread(self._copy_file, dest, source, tmp, total, map_source)
             _job["message"] = "Copiato sul disco locale"
             _job["error"] = ""
             _job["done"] = total
@@ -828,7 +1001,7 @@ class Plugin:
         finally:
             _job["busy"] = False
 
-    def _copy_file(self, dest: Path, source: Path, tmp: Path, total: int):
+    def _copy_file(self, dest: Path, source: Path, tmp: Path, total: int, map_source: Path = None):
         if tmp.is_symlink() or tmp.exists():
             tmp.unlink()
         with open(source, "rb") as src, open(tmp, "wb") as out:
@@ -844,7 +1017,7 @@ class Plugin:
             raise RuntimeError("copia incompleta")
         if not dest.is_symlink():
             raise RuntimeError("il collegamento è cambiato durante la copia")
-        remembered = os.path.realpath(dest)
+        remembered = str(map_source or os.path.realpath(dest))
         dest.unlink()
         os.replace(tmp, dest)
         try:
