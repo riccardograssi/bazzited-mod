@@ -947,6 +947,22 @@ class Plugin:
 
     async def _copy_windows(self, script: Path, pi_dir: Path, local_dir: Path, name: str):
         try:
+            def _seed_total():
+                try:
+                    # stima totale subito così la % non resta a 0
+                    total = 0
+                    for entry in Path(pi_dir).rglob("*"):
+                        try:
+                            if entry.is_file() and not entry.is_symlink():
+                                total += entry.stat().st_size
+                        except OSError:
+                            continue
+                    if total:
+                        _job["total"] = total
+                except Exception:
+                    pass
+
+            await asyncio.to_thread(_seed_total)
             await asyncio.to_thread(_rsync_progress, pi_dir, local_dir)
             # Nello script resta il path originale (rete); se abbiamo copiato da HDD locale
             # sostituiamo comunque il percorso cartella presente nel file.

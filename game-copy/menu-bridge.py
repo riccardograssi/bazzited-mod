@@ -320,6 +320,31 @@ def do_move(sock, payload):
     except Exception:
         log(traceback.format_exc())
 
+def _dir_size(path):
+    total = 0
+    root = Path(path)
+    if not root.exists():
+        return 0
+    for entry in root.rglob("*"):
+        try:
+            if entry.is_file() and not entry.is_symlink():
+                total += entry.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def _rsync_running_for(dest):
+    needle = str(dest).rstrip("/")
+    for parts in copia._proc_cmds():
+        if Path(parts[0]).name != "rsync":
+            continue
+        joined = " ".join(parts)
+        if needle in joined:
+            return True
+    return False
+
+
 def run_windows_copy(sock, req):
     appid = int(req.get("appid") or 0) & 0xFFFFFFFF
     name = req.get("name") or "Gioco"
@@ -327,26 +352,61 @@ def run_windows_copy(sock, req):
     write_live({"appid": appid, "name": name, "pct": 0, "done": 0, "total": 0, "phase": "copia", "path": path, "pid": os.getpid()})
     try:
         plugin = copia.Plugin()
-        result = asyncio.run(plugin.copy_to_local(path))
+        # copy_to_local fa create_task: dobbiamo tenere vivo l'event loop fino a fine copia
+        async def _run():
+            result = await plugin.copy_to_local(path)
+            if result and result.get("ok") is False:
+                return result
+            while copia._job.get("busy"):
+                await asyncio.sleep(0.5)
+            return result or {"ok": True}
+
+        result = asyncio.run(_run())
         log("windows start " + json.dumps(result, ensure_ascii=False))
         if result and result.get("ok") is False:
             write_live({"appid": appid, "name": name, "pct": 0, "phase": "error", "error": result.get("error") or "errore", "path": path, "pid": os.getpid()})
             return
-        while True:
+
+        # Fallback progresso: se _job non ha total, stima da dimensione cartelle
+        local_dir = Path(copia._local_pc() / name)
+        src_dir = None
+        try:
+            info = copia._windows_info(Path(path), set(), {})
+            if info:
+                src_dir = Path(info.get("pi_dir") or "")
+                local_dir = Path(info.get("local_dir") or local_dir)
+        except Exception:
+            pass
+        total_hint = 0
+        if src_dir and src_dir.is_dir():
+            # su CIFS può essere lento: prova una volta, poi riusa _job
+            try:
+                total_hint = int(copia._job.get("total") or 0) or _dir_size(src_dir)
+            except Exception:
+                total_hint = int(copia._job.get("total") or 0)
+
+        # Se la copia è ancora in corso (rsync orfano / job), aggiorna live da disco
+        while copia._job.get("busy") or _rsync_running_for(local_dir):
             status = dict(copia._job)
-            if status.get("busy"):
-                done = int(status.get("done") or 0)
-                total = int(status.get("total") or 0)
-                pct = min(99, int(done * 100 / total)) if total else int(status.get("pct") or 0)
-                write_live({"appid": appid, "name": name, "pct": pct, "done": done, "total": total, "phase": "copia", "path": path, "pid": os.getpid()})
-                time.sleep(0.8)
-                continue
-            err = status.get("error") or ""
-            if err:
-                write_live({"appid": appid, "name": name, "pct": 0, "phase": "error", "error": err, "path": path, "pid": os.getpid()})
+            done = int(status.get("done") or 0)
+            total = int(status.get("total") or 0) or total_hint
+            if done <= 0:
+                done = _dir_size(local_dir)
+            if total > 0:
+                pct = min(99, int(done * 100 / total))
             else:
-                write_live({"appid": appid, "name": name, "pct": 100, "done": int(status.get("done") or 0), "total": int(status.get("total") or 0), "phase": "done", "path": path, "pid": os.getpid()})
-            break
+                pct = int(status.get("pct") or 0)
+            write_live({"appid": appid, "name": name, "pct": pct, "done": done, "total": total, "phase": "copia", "path": path, "pid": os.getpid()})
+            time.sleep(1.0)
+
+        status = dict(copia._job)
+        err = status.get("error") or ""
+        if err:
+            write_live({"appid": appid, "name": name, "pct": 0, "phase": "error", "error": err, "path": path, "pid": os.getpid()})
+        else:
+            done = int(status.get("done") or 0) or _dir_size(local_dir)
+            total = int(status.get("total") or 0) or done
+            write_live({"appid": appid, "name": name, "pct": 100, "done": done, "total": total, "phase": "done", "path": path, "pid": os.getpid()})
         refresh_labels(sock)
     except Exception:
         log(traceback.format_exc())
