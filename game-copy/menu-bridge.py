@@ -173,43 +173,252 @@ def connect(ws_url):
 PATCH = r"""
 (() => {
   window.__copiaById = __LABELS__;
-  if (window.__copiaHooked) return "already";
-  const roots = [];
-  for (const el of document.querySelectorAll("*")) {
-    for (const name of Object.keys(el)) {
-      if (name.indexOf("reactFiber") === -1 && name.indexOf("reactContainer") === -1) continue;
-      let fiber = el[name];
-      if (!fiber) continue;
-      let root = fiber;
+  const MARK = "copia-sposta-hook-v2";
+  const textOf = (el) => (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+
+  function collectRoots() {
+    const roots = [];
+    for (const el of document.querySelectorAll("*")) {
+      for (const name of Object.keys(el)) {
+        if (name.indexOf("reactFiber") === -1 && name.indexOf("reactContainer") === -1) continue;
+        let fiber = el[name];
+        if (!fiber) continue;
+        let root = fiber;
+        let guard = 0;
+        while (root.return && guard < 400) { root = root.return; guard += 1; }
+        if (roots.indexOf(root) === -1) roots.push(root);
+      }
+    }
+    return roots;
+  }
+
+  function findManageInsts() {
+    const roots = collectRoots();
+    const seen = new Set();
+    const insts = [];
+    let proto = null;
+    function walk(fiber) {
+      while (fiber) {
+        if (seen.has(fiber)) break;
+        seen.add(fiber);
+        const inst = fiber.stateNode;
+        if (inst && typeof inst.BuildManageSubmenu === "function") {
+          proto = Object.getPrototypeOf(inst);
+          if (insts.indexOf(inst) === -1) insts.push(inst);
+        }
+        if (fiber.child) walk(fiber.child);
+        fiber = fiber.sibling;
+      }
+    }
+    roots.forEach(walk);
+    return { proto, insts };
+  }
+
+  function lookupInfo(app) {
+    if (!app) return null;
+    const id = Number(app.appid) >>> 0;
+    const name = String(app.display_name || app.name || "").toLowerCase();
+    return window.__copiaById[String(id)] || window.__copiaById[String(app.appid)] || window.__copiaById["name:" + name] || null;
+  }
+
+  function currentInfoFromUi() {
+    const byId = window.__copiaById || {};
+    for (const inst of findManageInsts().insts) {
+      const overview = inst.props && inst.props.overview;
+      const info = lookupInfo(overview);
+      if (info) return { info, id: Number(overview.appid) >>> 0 };
+    }
+    for (const el of document.querySelectorAll('[role="menuitem"]')) {
+      const t = textOf(el);
+      if (!t || t.length > 80) continue;
+      const info = byId["name:" + t.toLowerCase()];
+      if (info) {
+        const id = Object.keys(byId).find((k) => /^\d+$/.test(k) && byId[k] === info);
+        return { info, id: id ? Number(id) >>> 0 : 0 };
+      }
+    }
+    return null;
+  }
+
+  function installDomFallback() {
+    const DOM_MARK = "copia-dom-v3";
+    if (window.__copiaDomMark !== DOM_MARK) {
+      if (window.__copiaDomObserver) {
+        try { window.__copiaDomObserver.disconnect(); } catch (err) {}
+        window.__copiaDomObserver = null;
+      }
+      const stuck = document.querySelector('[data-copia-ssd="1"]');
+      if (stuck) stuck.remove();
+      window.__copiaDomMark = DOM_MARK;
+    }
+    function clearLit(el) {
+      if (!el) return;
+      el.classList.remove("gpfocus");
+      el.querySelectorAll(".gpfocus").forEach((node) => node.classList.remove("gpfocus"));
+      el.style.background = "";
+      el.style.boxShadow = "";
+    }
+    function paintFocus(item, on) {
+      if (!item) return;
+      item.classList.add("Focusable");
+      if (on) {
+        item.classList.add("gpfocus");
+        item.style.background = "rgba(255,255,255,0.12)";
+        item.style.boxShadow = "inset 3px 0 0 #1a9fff";
+      } else {
+        clearLit(item);
+      }
+    }
+    function setLabel(item, text) {
+      item.setAttribute("aria-label", text);
+      const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      let node;
+      let replaced = false;
+      while ((node = walker.nextNode())) {
+        const t = (node.textContent || "").trim();
+        if (t && t.length < 80) {
+          node.textContent = text;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) item.textContent = text;
+    }
+    function menuTree(menu) {
+      const key = Object.keys(menu).find((name) => name.startsWith("__reactFiber") || name.startsWith("__reactInternalInstance"));
+      if (!key) return null;
+      let fiber = menu[key];
       let guard = 0;
-      while (root.return && guard < 400) { root = root.return; guard += 1; }
-      if (roots.indexOf(root) === -1) roots.push(root);
+      while (fiber && guard < 80) {
+        let hook = fiber.memoizedState;
+        while (hook) {
+          const current = hook.memoizedState && hook.memoizedState.current;
+          if (current && current.m_rgChildren && current.m_element === menu) return current;
+          hook = hook.next;
+        }
+        fiber = fiber.return;
+        guard += 1;
+      }
+      return null;
+    }
+    function mountFocus(item) {
+      if (item.__copiaFocusNode) return;
+      const menu = item.closest('[role="menu"]');
+      const tree = menu && menuTree(menu);
+      if (!tree) return;
+      const sampleEl = Array.from(menu.querySelectorAll('[role="menuitem"]')).find((el) => el !== item && el.getAttribute("data-copia-ssd") !== "1");
+      const sample = (tree.m_rgChildren || []).find((child) => child.m_element === sampleEl);
+      if (!sample || !sample.constructor) return;
+      const node = new sample.constructor(sample.m_Tree, tree, sample.m_FocusRing);
+      node.m_Properties = Object.assign({}, sample.m_Properties, { preferredFocus: false, autoFocus: false, focusable: true, disabled: false });
+      node.OnMount(item);
+      item.__copiaFocusNode = node;
+      if (node.m_Focused && typeof node.m_Focused.Subscribe === "function") {
+        node.__copiaFocusSub = node.m_Focused.Subscribe((value) => paintFocus(item, !!value));
+        paintFocus(item, !!(node.m_Focused.Value || node.m_Focused.m_currentValue));
+      } else {
+        paintFocus(item, false);
+      }
+      if (typeof tree.EnsureChildrenSorted === "function") tree.EnsureChildrenSorted();
+    }
+    function arm(item, cur) {
+      clearLit(item);
+      item.tabIndex = 0;
+      item.removeAttribute("disabled");
+      item.setAttribute("aria-disabled", "false");
+      item.setAttribute("role", "menuitem");
+      item.classList.add("Panel", "Focusable");
+      item.__copiaPayload = cur;
+      setLabel(item, cur.info.label);
+      if (!item.__copiaWired) {
+        const go = (ev) => {
+          try { if (ev) { ev.preventDefault(); ev.stopPropagation(); } } catch (err) {}
+          const payload = item.__copiaPayload;
+          if (!payload || !payload.info || !window.copiaMove) return;
+          window.copiaMove(JSON.stringify({
+            appid: String(payload.id || ""),
+            path: payload.info.path,
+            where: payload.info.where,
+            name: payload.info.name
+          }));
+        };
+        item.addEventListener("click", go, true);
+        item.addEventListener("vgp_onok", go, true);
+        item.__copiaWired = true;
+      }
+      try { mountFocus(item); } catch (err) { paintFocus(item, false); }
+    }
+    const paint = () => {
+      try {
+        const items = Array.from(document.querySelectorAll('[role="menuitem"]'));
+        const cur = currentInfoFromUi();
+        if (!cur || !cur.info) return;
+        const native = items.find((el) => el.getAttribute("data-copia-ssd") !== "1" && textOf(el) === cur.info.label);
+        const existing = document.querySelector('[data-copia-ssd="1"]');
+        if (native) {
+          if (existing) existing.remove();
+          return;
+        }
+        if (existing && existing.isConnected) {
+          arm(existing, cur);
+          return;
+        }
+        const nascondi = items.find((el) => /^Nascondi questo gioco/i.test(textOf(el)));
+        const removeShortcut = items.find((el) => /Elimina gioco non di Steam|Remove non-Steam/i.test(textOf(el)));
+        const anchor = nascondi || removeShortcut;
+        if (!anchor || !anchor.parentElement) return;
+        const siblings = Array.from(anchor.parentElement.children).filter((el) => el.getAttribute && el.getAttribute("role") === "menuitem");
+        if (siblings.length < 2 || siblings.length > 12) return;
+        if (!siblings.some((el) => /Nascondi|Elimina gioco non di Steam|Hide this game|Remove non-Steam/i.test(textOf(el)))) return;
+        const clone = anchor.cloneNode(true);
+        clone.setAttribute("data-copia-ssd", "1");
+        anchor.parentElement.insertBefore(clone, anchor);
+        arm(clone, cur);
+      } catch (err) {}
+    };
+    if (!window.__copiaDomObserver) {
+      window.__copiaDomObserver = new MutationObserver(() => paint());
+      window.__copiaDomObserver.observe(document.body, { childList: true, subtree: true });
+    }
+    paint();
+  }
+
+  const found = findManageInsts();
+  if (!found.proto) {
+    installDomFallback();
+    return "noproto";
+  }
+
+  const current = found.proto.BuildManageSubmenu;
+  const src = String(current);
+  if (src.indexOf(MARK) !== -1) {
+    window.__copiaHooked = true;
+    installDomFallback();
+    return "already";
+  }
+
+  let orig = window.__copiaOrigManage;
+  if (!orig) {
+    if (src.indexOf("BIsAppInBlockList") !== -1) {
+      orig = current;
+    } else {
+      // Proto già wrappato da una sessione precedente: tieni la catena esistente e usa il fallback DOM.
+      window.__copiaHooked = true;
+      installDomFallback();
+      return "badproto";
     }
   }
-  let proto = null;
-  const seen = new Set();
-  function walk(fiber) {
-    while (fiber) {
-      if (seen.has(fiber)) break;
-      seen.add(fiber);
-      const inst = fiber.stateNode;
-      if (inst && typeof inst.BuildManageSubmenu === "function") proto = Object.getPrototypeOf(inst);
-      if (fiber.child) walk(fiber.child);
-      fiber = fiber.sibling;
-    }
-  }
-  roots.forEach(walk);
-  if (!proto) return "noproto";
-  const orig = proto.BuildManageSubmenu;
-  proto.BuildManageSubmenu = function () {
+  window.__copiaOrigManage = orig;
+
+  found.proto.BuildManageSubmenu = function () {
     const ret = orig.apply(this, arguments);
     try {
+      void "copia-sposta-hook-v2";
       const apps = arguments[0];
       if (!apps || apps.length !== 1 || !ret || !ret.props) return ret;
       const app = apps[0];
       const id = Number(app.appid) >>> 0;
-      const name = String(app.display_name || app.name || "").toLowerCase();
-      const info = window.__copiaById[String(id)] || window.__copiaById[String(app.appid)] || window.__copiaById["name:" + name];
+      const info = lookupInfo(app);
       if (!info) return ret;
       const kids = Array.isArray(ret.props.children) ? ret.props.children.slice() : [ret.props.children];
       if (kids.some((kid) => kid && kid.key === "copia-sposta")) return ret;
@@ -224,17 +433,26 @@ PATCH = r"""
           onSelected: function () {
             if (window.copiaMove) window.copiaMove(JSON.stringify({ appid: String(id), path: info.path, where: info.where, name: info.name }));
           },
-          children: info.label
+          children: info.label,
+          disabled: false,
+          bDisabled: false,
+          selected: false,
+          bSelected: false
         })
       };
-      const at = kids.findIndex((kid) => kid && kid.props && kid.props.onSelected);
+      const at = kids.findIndex((kid) => kid && kid.props && typeof kid.props.onSelected === "function");
       kids.splice(at < 0 ? 0 : at, 0, item);
       return { $$typeof: ret.$$typeof, type: ret.type, key: ret.key, ref: ret.ref, props: Object.assign({}, ret.props, { children: kids }), _owner: ret._owner };
     } catch (error) {
       return ret;
     }
   };
+
+  for (const inst of found.insts) {
+    try { if (typeof inst.forceUpdate === "function") inst.forceUpdate(); } catch (err) {}
+  }
   window.__copiaHooked = true;
+  installDomFallback();
   return "hooked";
 })()
 """
@@ -352,13 +570,46 @@ def run_windows_copy(sock, req):
     write_live({"appid": appid, "name": name, "pct": 0, "done": 0, "total": 0, "phase": "copia", "path": path, "pid": os.getpid()})
     try:
         plugin = copia.Plugin()
-        # copy_to_local fa create_task: dobbiamo tenere vivo l'event loop fino a fine copia
+        local_dir = Path(copia._local_pc() / name)
+        try:
+            info = copia._windows_info(Path(path), set(), {})
+            if info:
+                local_dir = Path(info.get("local_dir") or local_dir)
+        except Exception:
+            pass
+
+        def _publish_progress():
+            status = dict(copia._job)
+            done = int(status.get("done") or 0)
+            total = int(status.get("total") or 0)
+            pct = int(status.get("pct") or 0)
+            if done <= 0:
+                done = _dir_size(local_dir)
+            if total > 0:
+                pct = max(pct, min(99, int(done * 100 / total)))
+            elif pct <= 0 and done > 0:
+                pct = 1
+            write_live(
+                {
+                    "appid": appid,
+                    "name": name,
+                    "pct": min(99, pct),
+                    "done": done,
+                    "total": total,
+                    "phase": "copia",
+                    "path": path,
+                    "pid": os.getpid(),
+                }
+            )
+
+        # copy_to_local fa create_task: aggiorna live mentre aspettiamo la fine
         async def _run():
             result = await plugin.copy_to_local(path)
             if result and result.get("ok") is False:
                 return result
-            while copia._job.get("busy"):
-                await asyncio.sleep(0.5)
+            while copia._job.get("busy") or _rsync_running_for(local_dir):
+                _publish_progress()
+                await asyncio.sleep(1.0)
             return result or {"ok": True}
 
         result = asyncio.run(_run())
@@ -366,38 +617,6 @@ def run_windows_copy(sock, req):
         if result and result.get("ok") is False:
             write_live({"appid": appid, "name": name, "pct": 0, "phase": "error", "error": result.get("error") or "errore", "path": path, "pid": os.getpid()})
             return
-
-        # Fallback progresso: se _job non ha total, stima da dimensione cartelle
-        local_dir = Path(copia._local_pc() / name)
-        src_dir = None
-        try:
-            info = copia._windows_info(Path(path), set(), {})
-            if info:
-                src_dir = Path(info.get("pi_dir") or "")
-                local_dir = Path(info.get("local_dir") or local_dir)
-        except Exception:
-            pass
-        total_hint = 0
-        if src_dir and src_dir.is_dir():
-            # su CIFS può essere lento: prova una volta, poi riusa _job
-            try:
-                total_hint = int(copia._job.get("total") or 0) or _dir_size(src_dir)
-            except Exception:
-                total_hint = int(copia._job.get("total") or 0)
-
-        # Se la copia è ancora in corso (rsync orfano / job), aggiorna live da disco
-        while copia._job.get("busy") or _rsync_running_for(local_dir):
-            status = dict(copia._job)
-            done = int(status.get("done") or 0)
-            total = int(status.get("total") or 0) or total_hint
-            if done <= 0:
-                done = _dir_size(local_dir)
-            if total > 0:
-                pct = min(99, int(done * 100 / total))
-            else:
-                pct = int(status.get("pct") or 0)
-            write_live({"appid": appid, "name": name, "pct": pct, "done": done, "total": total, "phase": "copia", "path": path, "pid": os.getpid()})
-            time.sleep(1.0)
 
         status = dict(copia._job)
         err = status.get("error") or ""
