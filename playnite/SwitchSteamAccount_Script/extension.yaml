@@ -1,0 +1,6 @@
+Id: SwitchSteamAccount_Script
+Name: Cambia account Steam
+Author: console-mod
+Version: 1.0.0
+Module: SwitchSteamAccount.psm1
+Type: Script

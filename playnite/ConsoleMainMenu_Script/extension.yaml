@@ -1,0 +1,6 @@
+Id: ConsoleMainMenu_Script
+Name: Menu console (libreria + Steam)
+Author: console-mod
+Version: 1.0.0
+Module: ConsoleMainMenu.psm1
+Type: Script

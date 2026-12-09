@@ -36,3 +36,24 @@ Junction opzionali: `C:\Bazzite\roms`, `C:\Bazzite\pc`.
 - `AutoAdminLogon=1`, **`ForceAutoLogon=0`** (così puoi uscire e entrare come `ricca`).
 - Config app: junction da `C:\Users\ricca\…` verso `play` (vedi note in `docs/ecosystem.md`).
 - Non committare password in chiaro in questo repo.
+
+## ConsoleMainMenu + Steam switch
+
+Copia in `%AppData%\Playnite\Extensions\`:
+
+- `ConsoleMainMenu_Script/` — inject fullscreen MainMenu (Aggiorna libreria, account Steam, chiudi Steam)
+- `SwitchSteamAccount_Script/` — stesse azioni sotto Estensioni
+
+Script runtime (non solo repo):
+
+`C:\ProgramData\PlayniteAutostart\steam-switch.ps1` ← allineare a `scripts/steam-switch.ps1`
+
+Account: `windowshastalavista` (vista) / `wojsy35349` (BO3).
+
+## Libreria Steam su HDD Streaming (Pi)
+
+1. `E:` = `\\192.168.1.68\Streaming` (stessa LAN Fastweb).
+2. Cartella: `E:\Download\StreamLibraryRemote`.
+3. Symlink **locale** (Steam rifiuta install su rete):  
+   `mklink /D C:\SteamLibraryStreaming \\192.168.1.68\Streaming\Download\StreamLibraryRemote`
+4. Aggiungere `C:\SteamLibraryStreaming` in Steam → Impostazioni → Memoria.
