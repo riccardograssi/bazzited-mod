@@ -169,7 +169,7 @@ GUARD = r"""
         if (!hit || !ret || !ret.props) return ret;
         return Object.assign({}, ret, { props: Object.assign({}, ret.props, {
           onSelected: function () {},
-          children: "Copia in corso " + hit.pct + "%"
+          children: "Copia in corso " + (hit.label || (hit.pct + "%"))
         }) });
       } catch (error) {
         return ret;
@@ -218,7 +218,7 @@ GUARD = r"""
               if (!hit || !ret || !ret.props) return ret;
               return Object.assign({}, ret, { props: Object.assign({}, ret.props, {
                 onSelected: function () {},
-                children: "Copia in corso " + hit.pct + "%"
+                children: "Copia in corso " + (hit.label || (hit.pct + "%"))
               }) });
             } catch (error) {
               return ret;
@@ -243,7 +243,7 @@ GUARD = r"""
           const label = el.childNodes.length === 1 && el.childNodes[0].nodeType === 3 ? el : null;
           if (label) {
             if (hit) {
-              label.textContent = "Copia " + hit.pct + "%";
+              label.textContent = "Copia " + (hit.label || (hit.pct + "%"));
               label.__copiaLabel = true;
             } else if (label.__copiaLabel) {
               label.textContent = "Gioca";
@@ -276,7 +276,7 @@ GUARD = r"""
     }
     const bits = [];
     for (const item of items) {
-      bits.push('<div style="margin:0 0 10px 0"><div>' + item.name + " — " + item.pct + '%</div><div style="height:12px;background:#243044;border-radius:6px;margin-top:8px;overflow:hidden"><div style="height:12px;width:' + item.pct + '%;background:#1a9fff"></div></div><div style="opacity:.8;font-size:15px;margin-top:6px">Non si avvia finche la copia non finisce</div></div>');
+      bits.push('<div style="margin:0 0 10px 0"><div>' + item.name + " — " + (item.label || (item.pct + "%")) + '</div><div style="height:12px;background:#243044;border-radius:6px;margin-top:8px;overflow:hidden"><div style="height:12px;width:' + item.pct + '%;background:#1a9fff"></div></div><div style="opacity:.8;font-size:15px;margin-top:6px">Non si avvia finche la copia non finisce</div></div>');
     }
     box.innerHTML = bits.join("");
   };
@@ -373,7 +373,20 @@ def main():
                     pct = int(job.get("pct") or 0)
                     pct = max(0, min(99, pct))
                 if job:
-                    item = {"name": job.get("name") or "Gioco", "pct": pct}
+                    done = int(job.get("done") or 0)
+                    total = int(job.get("total") or 0)
+                    if total > 0 and done > 0 and job.get("phase") != "done":
+                        pct = max(pct, min(99, int(done * 100 / total)))
+                    label = "%s%%" % pct
+                    if done > 0:
+                        gb = done / (1024 ** 3)
+                        if total > 0:
+                            label = "%s%% (%.1f/%.1f GB)" % (pct, gb, total / (1024 ** 3))
+                        else:
+                            label = "%.1f GB" % gb
+                            if pct <= 1:
+                                pct = min(99, max(1, int(gb * 5)))  # barra indicativa se manca il totale
+                    item = {"name": job.get("name") or "Gioco", "pct": pct, "label": label, "done": done, "total": total}
                     items.append(item)
                     busy[str(appid)] = item
                     busy[str(appid - 4294967296)] = item

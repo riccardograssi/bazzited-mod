@@ -9,3 +9,7 @@ scan.log
 Thumbs.db
 .env
 *.tgz
+
+bazzite/game-copy/_pct*.sh
+bazzite/game-copy/_run_pct_fix.sh
+bazzite/game-copy/fix-live-pct.py

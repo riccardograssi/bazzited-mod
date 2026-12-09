@@ -54,10 +54,29 @@ hook, hook_error = evaluate(
           return String(error);
         }
       }
+      async function passaAPlaynite() {
+        const toast = (body) => {
+          try { window.DeckyPluginLoader.toaster.toast({ title: "Playnite", body: body }); } catch (err) {}
+        };
+        try {
+          toast("Riavvio su Playnite...");
+          const result = await window.DeckyBackend.call("loader/call_plugin_method", "Copia Giochi", "reboot_to_windows");
+          if (result && result.ok === false) {
+            toast(String(result.error || "Riavvio non riuscito"));
+            return String(result.error || "fail");
+          }
+          return "ok";
+        } catch (error) {
+          toast(String(error));
+          return String(error);
+        }
+      }
       window.__copiaAggiornaLibreria = aggiornaConProgresso;
+      window.__copiaPassaPlaynite = passaAPlaynite;
       if (!window.__copiaRefreshHook) {
         window.__copiaRefreshHook = function (event) {
           if (event.key === "copia-refresh-request") window.__copiaAggiornaLibreria();
+          if (event.key === "copia-playnite-request") window.__copiaPassaPlaynite();
         };
         window.addEventListener("storage", window.__copiaRefreshHook);
       }
@@ -76,12 +95,20 @@ inserted, insert_error = evaluate(
         }
         try { localStorage.setItem("copia-refresh-request", String(Date.now())); } catch (err) {}
       }
-      function setLabel(item, text) {
+      function requestPlaynite(event) {
+        if (event) {
+          try { event.preventDefault(); } catch (err) {}
+          try { event.stopPropagation(); } catch (err) {}
+        }
+        try { localStorage.setItem("copia-playnite-request", String(Date.now())); } catch (err) {}
+      }
+      function setLabel(item, text, matchRe) {
         item.setAttribute("aria-label", text);
+        const re = matchRe || /^(Libreria|Aggiorna libreria|Scansione|Libreria aggiornata|Passa a Playnite)/;
         const label = [...item.querySelectorAll("*")].find(node => (
           node.childNodes.length === 1 &&
           node.childNodes[0].nodeType === 3 &&
-          /^(Libreria|Aggiorna libreria|Scansione|Libreria aggiornata)/.test(node.textContent.trim())
+          re.test(node.textContent.trim())
         )) || [...item.querySelectorAll("*")].find(node => node.childNodes.length === 1 && node.childNodes[0].nodeType === 3 && node.textContent.trim().length > 0 && node.textContent.trim().length < 40);
         if (label) label.textContent = text;
       }
@@ -117,13 +144,13 @@ inserted, insert_error = evaluate(
           if (!item.classList.contains("Focusable")) item.classList.add("Focusable");
         }
       }
-      function wireItem(item, node) {
+      function wireItem(item, node, handler) {
         item.tabIndex = 0;
         item.setAttribute("role", "menuitem");
         item.classList.add("Panel", "Focusable");
         if (!item.__copiaWired) {
-          item.addEventListener("click", requestRefresh);
-          item.addEventListener("vgp_onok", requestRefresh);
+          item.addEventListener("click", handler);
+          item.addEventListener("vgp_onok", handler);
           item.__copiaWired = true;
         }
         if (node && !node.__copiaFocusSub && node.m_Focused && typeof node.m_Focused.Subscribe === "function") {
@@ -131,41 +158,68 @@ inserted, insert_error = evaluate(
           paintFocus(item, !!(node.m_Focused.Value || node.m_Focused.m_currentValue));
         }
       }
-      function install() {
+      function ensureNode(tree, item, sampleItem) {
+        let node = (tree.m_rgChildren || []).find(child => child.m_element === item);
+        if (node) return node;
+        const sample = (tree.m_rgChildren || []).find(child => child.m_element === sampleItem);
+        if (!sample) return null;
+        node = new sample.constructor(sample.m_Tree, tree, sample.m_FocusRing);
+        node.m_Properties = Object.assign({}, sample.m_Properties, { preferredFocus: false, autoFocus: false, focusable: true });
+        node.OnMount(item);
+        return node;
+      }
+      function installRow(opts) {
         const libraryItem = findLibraryItem();
         const libraryWrap = wrapperOf(libraryItem);
         const menu = libraryItem && libraryItem.closest('[role="menu"]');
         const tree = menu && menuTree(menu);
         if (!libraryItem || !libraryWrap || !tree) return "missing";
-        let item = document.querySelector('[data-copia-item="1"]');
+        let item = document.querySelector(opts.selector);
         let wrap = item && item.parentElement;
         if (!item || !item.isConnected) {
+          const after = opts.afterSelector
+            ? (document.querySelector(opts.afterSelector) && wrapperOf(document.querySelector(opts.afterSelector))) || libraryWrap
+            : libraryWrap;
           wrap = libraryWrap.cloneNode(true);
           item = wrap.querySelector('[role="menuitem"]') || wrap.firstElementChild;
           if (!item) return "no-item";
-          item.setAttribute("data-copia-item", "1");
-          item.setAttribute("data-copia-refresh", "1");
-          setLabel(item, localStorage.getItem("copia-refresh-label") || "Aggiorna libreria");
-          libraryWrap.after(wrap);
+          item.setAttribute(opts.dataAttr, "1");
+          if (opts.extraAttr) item.setAttribute(opts.extraAttr, "1");
+          setLabel(item, opts.label, opts.matchRe);
+          after.after(wrap);
         } else {
-          setLabel(item, localStorage.getItem("copia-refresh-label") || item.getAttribute("aria-label") || "Aggiorna libreria");
+          setLabel(item, opts.labelGetter ? opts.labelGetter() : opts.label, opts.matchRe);
         }
-        let node = (tree.m_rgChildren || []).find(child => child.m_element === item);
-        if (!node) {
-          const sample = (tree.m_rgChildren || []).find(child => child.m_element === libraryItem);
-          if (!sample) return "no-sample";
-          node = new sample.constructor(sample.m_Tree, tree, sample.m_FocusRing);
-          node.m_Properties = Object.assign({}, sample.m_Properties, { preferredFocus: false, autoFocus: false, focusable: true });
-          node.OnMount(item);
-        }
-        wireItem(item, node);
+        const node = ensureNode(tree, item, libraryItem);
+        if (!node) return "no-sample";
+        wireItem(item, node, opts.handler);
         if (typeof tree.EnsureChildrenSorted === "function") tree.EnsureChildrenSorted();
         return "ok";
+      }
+      function install() {
+        const refresh = installRow({
+          selector: '[data-copia-item="1"]',
+          dataAttr: "data-copia-item",
+          extraAttr: "data-copia-refresh",
+          label: localStorage.getItem("copia-refresh-label") || "Aggiorna libreria",
+          labelGetter: () => localStorage.getItem("copia-refresh-label") || "Aggiorna libreria",
+          matchRe: /^(Libreria|Aggiorna libreria|Scansione|Libreria aggiornata)/,
+          handler: requestRefresh,
+        });
+        const playnite = installRow({
+          selector: '[data-copia-playnite="1"]',
+          afterSelector: '[data-copia-item="1"]',
+          dataAttr: "data-copia-playnite",
+          label: "Passa a Playnite",
+          matchRe: /^(Libreria|Passa a Playnite)/,
+          handler: requestPlaynite,
+        });
+        return JSON.stringify({ refresh, playnite });
       }
       const status = install();
       if (!window.__copiaRowObserver) {
         window.__copiaRowObserver = new MutationObserver(() => {
-          if (!document.querySelector('[data-copia-item="1"]')) install();
+          if (!document.querySelector('[data-copia-item="1"]') || !document.querySelector('[data-copia-playnite="1"]')) install();
         });
         window.__copiaRowObserver.observe(document.body, { childList: true, subtree: true });
       }
@@ -177,11 +231,10 @@ inserted, insert_error = evaluate(
         };
         window.addEventListener("storage", window.__copiaLabelHook);
       }
-      const item = document.querySelector('[data-copia-item="1"]');
-      return JSON.stringify({ status, aria: item && item.getAttribute("aria-label") });
+      return status;
     })()''',
 )
 print("ROW", inserted)
 print("ROW_ERR", insert_error)
-ok = hook == "hooked" and inserted and '"status": "ok"' in str(inserted).replace(" ", "") or (hook == "hooked" and '"status":"ok"' in str(inserted))
+ok = hook == "hooked" and inserted and ("ok" in str(inserted))
 raise SystemExit(0 if ok else 1)

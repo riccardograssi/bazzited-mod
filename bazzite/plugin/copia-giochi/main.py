@@ -819,15 +819,34 @@ def _rewrite_windows_script(script, old_root, new_root):
 def _rsync_progress(src, dst):
     dst.mkdir(parents=True, exist_ok=True)
     cmd = ["rsync", "-a", "--info=progress2", str(src).rstrip("/") + "/", str(dst).rstrip("/") + "/"]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    # progress2 aggiorna con \r, non con \n: non usare readline().
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=0)
     last = 0
+    buf = ""
     try:
-        for line in proc.stdout:
-            cleaned = line.replace(",", "").strip()
-            parts = cleaned.split()
-            if not parts:
-                continue
-            if parts[0].isdigit():
+        while True:
+            chunk = proc.stdout.read(256)
+            if not chunk:
+                break
+            buf += chunk.replace(",", "")
+            while True:
+                idx_n = buf.find("\n")
+                idx_r = buf.find("\r")
+                if idx_n < 0 and idx_r < 0:
+                    break
+                if idx_n < 0:
+                    cut = idx_r
+                elif idx_r < 0:
+                    cut = idx_n
+                else:
+                    cut = min(idx_n, idx_r)
+                line = buf[:cut].strip()
+                buf = buf[cut + 1 :]
+                if not line:
+                    continue
+                parts = line.split()
+                if not parts or not parts[0].isdigit():
+                    continue
                 last = int(parts[0])
                 _job["done"] = last
                 if len(parts) > 1 and parts[1].endswith("%"):
@@ -835,9 +854,10 @@ def _rsync_progress(src, dst):
                         pct = int(parts[1].rstrip("%"))
                         if pct > 0 and last:
                             _job["total"] = max(_job["total"], int(last * 100 / max(pct, 1)))
+                            _job["pct"] = pct
                     except ValueError:
                         pass
-            _job["message"] = "Copia sul disco locale"
+                _job["message"] = "Copia sul disco locale"
     finally:
         code = proc.wait()
     if code != 0:
@@ -949,16 +969,19 @@ class Plugin:
         try:
             def _seed_total():
                 try:
-                    # stima totale subito così la % non resta a 0
-                    total = 0
-                    for entry in Path(pi_dir).rglob("*"):
-                        try:
-                            if entry.is_file() and not entry.is_symlink():
-                                total += entry.stat().st_size
-                        except OSError:
-                            continue
-                    if total:
-                        _job["total"] = total
+                    # du con timeout: su CIFS rglob può restare bloccato e lasciare la % a 0
+                    import subprocess as _sp
+
+                    proc = _sp.run(
+                        ["timeout", "15", "du", "-sb", str(pi_dir)],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if proc.returncode == 0 and proc.stdout.strip():
+                        total = int(proc.stdout.split()[0])
+                        if total:
+                            _job["total"] = total
+                            return
                 except Exception:
                     pass
 
@@ -1140,3 +1163,18 @@ class Plugin:
             _log("scan failed: " + str(exc))
         finally:
             _job["scan"] = False
+
+    async def reboot_to_windows(self):
+        def _reboot():
+            script = Path.home() / ".local" / "bin" / "passa-a-playnite.sh"
+            if script.is_file():
+                subprocess.Popen(["sudo", "-n", str(script)])
+                return
+            try:
+                subprocess.run(["sudo", "-n", "efibootmgr", "-n", "0000"], check=False)
+            except Exception:
+                pass
+            subprocess.Popen(["systemctl", "reboot"])
+
+        asyncio.get_running_loop().create_task(asyncio.to_thread(_reboot))
+        return {"ok": True, "message": "Riavvio su Playnite"}

@@ -8,7 +8,7 @@ HOME_DIR="${HOME:?}"
 HOME_ALT="/home/$(basename "$HOME_DIR")"
 USER_NAME="$(basename "$HOME_DIR")"
 
-echo "==> bazzited-mod → $USER_NAME ($HOME_DIR)"
+echo "==> console-mod/bazzite → $USER_NAME ($HOME_DIR)"
 
 rewrite() {
   local src="$1" dest="$2"
@@ -44,10 +44,18 @@ done
 BIN="${HOME_DIR}/.local/bin"
 echo "==> Bin → $BIN"
 mkdir -p "$BIN"
-for f in copia-menu-hook.py copia-menu-hook.sh reload-menu.py; do
-  rewrite "$ROOT/local-bin/$f" "$BIN/$f"
-  chmod +x "$BIN/$f"
+for f in copia-menu-hook.py copia-menu-hook.sh reload-menu.py passa-a-playnite.sh; do
+  if [[ -f "$ROOT/local-bin/$f" ]]; then
+    rewrite "$ROOT/local-bin/$f" "$BIN/$f"
+    chmod +x "$BIN/$f"
+  fi
 done
+# passwordless reboot helper for Decky "Passa a Playnite"
+if [[ -f "$BIN/passa-a-playnite.sh" ]]; then
+  SUDOERS_LINE="${USER_NAME} ALL=(root) NOPASSWD: ${BIN}/passa-a-playnite.sh, /usr/sbin/efibootmgr, /usr/bin/systemctl reboot"
+  echo "==> sudoers tip (install manually if needed):"
+  echo "    $SUDOERS_LINE"
+fi
 
 # --- systemd user units ---
 UNIT_DST="${HOME_DIR}/.config/systemd/user"
